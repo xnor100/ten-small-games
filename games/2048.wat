@@ -1,0 +1,178 @@
+;; 2048 on a 4x4 board. Tiles are 2x2 units.
+;; Memory: 8192 = board, 16 bytes, exponent of two (0 empty)
+;;         8208 = next board while a move is worked out
+;;         8224 = 1 where the last move merged two tiles
+;;         8256 = sliding tiles, 3 bytes each: from, to, exponent
+  (global $slides (mut i32) (i32.const 0))
+  (global $movedAt (mut i32) (i32.const 0))
+  (global $new (mut i32) (i32.const 16)) ;; cell of the tile that just appeared
+
+  (func $addTile
+    (local $i i32)
+    (loop $again
+      (local.set $i (call $pick (i32.const 16)))
+      (br_if $again (i32.load8_u offset=8192 (local.get $i))))
+    (i32.store8 offset=8192 (local.get $i)
+      (select (i32.const 1) (i32.const 2) (call $pick (i32.const 10))))
+    (global.set $new (local.get $i)))
+
+  (func $newGame (export "newGame")
+    (call $reset)
+    (memory.fill (i32.const 8192) (i32.const 0) (i32.const 128))
+    (global.set $slides (i32.const 0))
+    (global.set $movedAt (i32.sub (global.get $now) (i32.const 10000)))
+    (call $addTile)
+    (call $addTile)
+    (global.set $new (i32.const 16)))
+
+  (func (export "init") (param $level i32) (param $seed i32)
+    (call $size (i32.const 8) (i32.const 8))
+    (call $seed (local.get $seed))
+    (call $newGame))
+
+  ;; k-th cell of a line, counted from the edge the tiles move towards
+  (func $cellOf (param $dir i32) (param $line i32) (param $k i32) (result i32)
+    (if (i32.ge_u (local.get $dir) (i32.const 2))
+      (then (local.set $k (i32.sub (i32.const 3) (local.get $k)))))
+    (if (result i32) (i32.and (local.get $dir) (i32.const 1))
+      (then (i32.add (i32.shl (local.get $k) (i32.const 2)) (local.get $line)))
+      (else (i32.add (i32.shl (local.get $line) (i32.const 2)) (local.get $k)))))
+
+  ;; Any empty cell or equal neighbours left?
+  (func $canMove (result i32)
+    (local $i i32) (local $v i32)
+    (loop $next
+      (local.set $v (i32.load8_u offset=8192 (local.get $i)))
+      (if (i32.eqz (local.get $v)) (then (return (i32.const 1))))
+      (if (i32.lt_u (i32.and (local.get $i) (i32.const 3)) (i32.const 3))
+        (then (if (i32.eq (local.get $v) (i32.load8_u offset=8193 (local.get $i)))
+          (then (return (i32.const 1))))))
+      (if (i32.lt_u (local.get $i) (i32.const 12))
+        (then (if (i32.eq (local.get $v) (i32.load8_u offset=8196 (local.get $i)))
+          (then (return (i32.const 1))))))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br_if $next (i32.lt_u (local.get $i) (i32.const 16))))
+    (i32.const 0))
+
+  (func (export "key") (param $dir i32) (param $down i32)
+    (local $line i32) (local $k i32) (local $v i32) (local $last i32) (local $w i32)
+    (local $to i32) (local $from i32) (local $changed i32) (local $won i32) (local $p i32) (local $gain i32)
+    (if (i32.or (i32.ne (local.get $down) (i32.const 1))
+          (i32.or (i32.ge_u (local.get $dir) (i32.const 4)) (i32.ge_u (global.get $state) (i32.const 2))))
+      (then (return)))
+    (memory.fill (i32.const 8208) (i32.const 0) (i32.const 32))
+    (loop $lines
+      (local.set $k (i32.const 0))
+      (local.set $w (i32.const 0))
+      (local.set $last (i32.const 0))
+      (loop $cells
+        (local.set $from (call $cellOf (local.get $dir) (local.get $line) (local.get $k)))
+        (local.set $v (i32.load8_u offset=8192 (local.get $from)))
+        (if (local.get $v)
+          (then
+            (if (i32.eq (local.get $v) (local.get $last))
+              (then ;; merge into the tile just placed; it cannot merge again
+                (local.set $to (call $cellOf (local.get $dir) (local.get $line) (i32.sub (local.get $w) (i32.const 1))))
+                (i32.store8 offset=8208 (local.get $to) (i32.add (local.get $v) (i32.const 1)))
+                (i32.store8 offset=8224 (local.get $to) (i32.const 1))
+                (local.set $gain (i32.add (local.get $gain)
+                  (i32.shl (i32.const 2) (local.get $v))))
+                (if (i32.eq (local.get $v) (i32.const 10)) (then (local.set $won (i32.const 1))))
+                (local.set $last (i32.const 0)))
+              (else
+                (local.set $to (call $cellOf (local.get $dir) (local.get $line) (local.get $w)))
+                (i32.store8 offset=8208 (local.get $to) (local.get $v))
+                (local.set $w (i32.add (local.get $w) (i32.const 1)))
+                (local.set $last (local.get $v))))
+            (i32.store8 offset=8256 (local.get $p) (local.get $from))
+            (i32.store8 offset=8257 (local.get $p) (local.get $to))
+            (i32.store8 offset=8258 (local.get $p) (local.get $v))
+            (local.set $p (i32.add (local.get $p) (i32.const 3)))
+            (if (i32.ne (local.get $from) (local.get $to)) (then (local.set $changed (i32.const 1))))))
+        (local.set $k (i32.add (local.get $k) (i32.const 1)))
+        (br_if $cells (i32.lt_u (local.get $k) (i32.const 4))))
+      (local.set $line (i32.add (local.get $line) (i32.const 1)))
+      (br_if $lines (i32.lt_u (local.get $line) (i32.const 4))))
+    (if (i32.eqz (local.get $changed)) (then (return)))
+    (call $play)
+    (global.set $score (i32.add (global.get $score) (local.get $gain)))
+    (memory.copy (i32.const 8192) (i32.const 8208) (i32.const 16))
+    (global.set $slides (local.get $p))
+    (global.set $movedAt (global.get $now))
+    (call $busyUntil (i32.add (global.get $now) (i32.const 450)))
+    (call $addTile)
+    (if (local.get $won) (then (call $end (i32.const 2)) (return)))
+    (if (i32.eqz (call $canMove)) (then (call $end (i32.const 3)))))
+
+  ;; Tile colour climbs from white through teal to the warm colours
+  (func $colour (param $v i32) (result i32)
+    (if (i32.lt_u (local.get $v) (i32.const 4))
+      (then (return (call $mix (global.get $WHITE) (global.get $TILE_A)
+        (f32.mul (f32.const 0.45) (call $f (i32.sub (local.get $v) (i32.const 1))))))))
+    (if (i32.lt_u (local.get $v) (i32.const 7))
+      (then (return (call $mix (global.get $TILE_A) (global.get $TILE_B)
+        (f32.mul (f32.const 0.3333333) (call $f (i32.sub (local.get $v) (i32.const 3))))))))
+    (if (i32.eq (local.get $v) (i32.const 7)) (then (return (call $pal (i32.const 2)))))
+    (if (i32.eq (local.get $v) (i32.const 8)) (then (return (global.get $CORAL))))
+    (if (i32.eq (local.get $v) (i32.const 9)) (then (return (global.get $RED))))
+    (if (i32.eq (local.get $v) (i32.const 10)) (then (return (call $pal (i32.const 4)))))
+    (call $pal (i32.const 3)))
+
+  (func $draw (param $x f32) (param $y f32) (param $v i32) (param $scale f32)
+    (local $size f32)
+    (if (f32.lt (local.get $scale) (f32.const 0.05)) (then (return)))
+    (call $tile3d (local.get $x) (local.get $y) (f32.const 0.9) (f32.const 0.9)
+      (local.get $scale) (f32.const 0) (call $colour (local.get $v)))
+    ;; Longer numbers are set smaller
+    (local.set $size (f32.const 1.6))
+    (if (i32.ge_u (local.get $v) (i32.const 7)) (then (local.set $size (f32.const 1.3))))
+    (if (i32.ge_u (local.get $v) (i32.const 10)) (then (local.set $size (f32.const 1))))
+    (call $number (i32.shl (i32.const 1) (local.get $v))
+      (local.get $x) (f32.sub (local.get $y) (f32.const 0.03)) (f32.mul (local.get $size) (local.get $scale))
+      (select (global.get $INK) (global.get $WHITE)
+        (i32.or (i32.lt_u (local.get $v) (i32.const 4))
+          (i32.or (i32.eq (local.get $v) (i32.const 7)) (i32.eq (local.get $v) (i32.const 8)))))))
+
+  (func $cx (param $i i32) (result f32)
+    (f32.add (f32.const 1) (f32.mul (f32.const 2) (call $f (i32.and (local.get $i) (i32.const 3))))))
+  (func $cy (param $i i32) (result f32)
+    (f32.add (f32.const 1) (f32.mul (f32.const 2) (call $f (i32.shr_u (local.get $i) (i32.const 2))))))
+
+  (func (export "frame") (param $now i32) (result i32)
+    (local $i i32) (local $p f32) (local $v i32) (local $a i32) (local $b i32) (local $scale f32)
+    (call $begin (local.get $now))
+    (loop $slot
+      (call $ubox (call $cx (local.get $i)) (call $cy (local.get $i)) (f32.const 0.9) (f32.const 0.9)
+        (f32.const 0.32) (global.get $SLOT) (f32.const 1))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br_if $slot (i32.lt_u (local.get $i) (i32.const 16))))
+    (local.set $p (call $prog (global.get $movedAt) (f32.const 120)))
+    (local.set $i (i32.const 0))
+    (if (f32.lt (local.get $p) (f32.const 1))
+      (then ;; tiles on their way, eased out
+        (local.set $p (f32.mul (local.get $p) (f32.sub (f32.const 2) (local.get $p))))
+        (loop $slide
+          (local.set $a (i32.load8_u offset=8256 (local.get $i)))
+          (local.set $b (i32.load8_u offset=8257 (local.get $i)))
+          (call $draw
+            (f32.add (call $cx (local.get $a)) (f32.mul (local.get $p) (f32.sub (call $cx (local.get $b)) (call $cx (local.get $a)))))
+            (f32.add (call $cy (local.get $a)) (f32.mul (local.get $p) (f32.sub (call $cy (local.get $b)) (call $cy (local.get $a)))))
+            (i32.load8_u offset=8258 (local.get $i)) (f32.const 1))
+          (local.set $i (i32.add (local.get $i) (i32.const 3)))
+          (br_if $slide (i32.lt_u (local.get $i) (global.get $slides)))))
+      (else ;; settled: merged tiles bump, the new one pops in
+        (local.set $p (call $prog (i32.add (global.get $movedAt) (i32.const 120)) (f32.const 240)))
+        (loop $tile
+          (local.set $v (i32.load8_u offset=8192 (local.get $i)))
+          (if (local.get $v)
+            (then
+              (local.set $scale (call $intro (local.get $i)))
+              (if (i32.load8_u offset=8224 (local.get $i))
+                (then (local.set $scale (f32.add (f32.const 1)
+                  (f32.mul (f32.const 0.14) (call $sin (f32.mul (local.get $p) (f32.const 3.1415926))))))))
+              (if (i32.eq (local.get $i) (global.get $new))
+                (then (local.set $scale (call $back (local.get $p)))))
+              (call $draw (call $cx (local.get $i)) (call $cy (local.get $i)) (local.get $v) (local.get $scale))))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br_if $tile (i32.lt_u (local.get $i) (i32.const 16))))))
+    (call $done))

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ten small games</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="hub" hidden>
+  <h1>Ten small games</h1>
+  <p>Rules, animation and every pixel on the boards are hand-written WebAssembly.</p>
+  <nav id="cards" aria-label="Games"></nav>
+</main>
+
+<main id="play" hidden>
+  <header>
+    <div class="title">
+      <a href="#" class="back" aria-label="All games">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>
+      </a>
+      <h1 id="name"></h1>
+    </div>
+    <fieldset class="levels" id="levels" aria-label="Difficulty">
+      <label><input type="radio" name="level" value="0" checked>Easy</label>
+      <label><input type="radio" name="level" value="1">Medium</label>
+      <label><input type="radio" name="level" value="2">Hard</label>
+    </fieldset>
+  </header>
+  <div class="board"><canvas id="screen" tabindex="0"></canvas></div>
+  <footer>
+    <dl class="stats" id="stats"></dl>
+    <button id="new" type="button">New game</button>
+  </footer>
+  <p id="status" role="status"></p>
+</main>
+<noscript>These games need JavaScript and WebAssembly.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
